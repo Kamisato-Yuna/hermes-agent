@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import transcription_tools as tt
+from speech.transcription import transcriber as tt
 from tools import transcription_mlx
 
 
@@ -420,4 +420,4 @@ def test_runner_rejects_translation_task(monkeypatch):
 
 
 def test_local_mlx_provider_is_exempt_from_remote_size_cap():
-    assert tt._is_local_stt_provider("local_mlx", {}) is True
+    assert tt._is_local_stt_provider("local_mlx") is True

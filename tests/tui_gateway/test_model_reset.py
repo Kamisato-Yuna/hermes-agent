@@ -22,7 +22,7 @@ def test_reset_drops_the_pin_and_adopts_config_without_repinning(monkeypatch, tm
     monkeypatch.setattr(server, "_hermes_home", tmp_path)
     resolved = []
 
-    def resolve(**kw):
+    def resolve(**kw):  # provider resolution is the boundary; record what reset asks for
         resolved.append((kw["target_model"], kw["requested"]))
         return {"provider": kw["requested"], "base_url": "", "api_key": "k", "api_mode": "chat_completions"}
 

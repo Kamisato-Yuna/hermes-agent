@@ -49,7 +49,7 @@ def _make_voice_cli(**overrides):
 # Markdown stripping — import real function from tts_tool
 # ============================================================================
 
-from tools.tts_text_normalize import _strip_markdown_for_tts
+from speech.synthesis.text_normalize import _strip_markdown_for_tts
 
 
 class TestMarkdownStripping:
@@ -118,9 +118,9 @@ class TestEnableVoiceModeReal:
 
     @patch("cli._cprint")
     @patch("hermes_cli.config.load_config", return_value={"voice": {}})
-    @patch("tools.voice_mode.check_voice_requirements",
+    @patch("speech.voice.mode.check_voice_requirements",
            return_value={"available": True, "details": "OK"})
-    @patch("tools.voice_mode.detect_audio_environment",
+    @patch("speech.voice.mode.detect_audio_environment",
            return_value={"available": True, "warnings": []})
     def test_success_sets_voice_mode(self, _env, _req, _cfg, _cp):
         cli = _make_voice_cli()
@@ -130,9 +130,9 @@ class TestEnableVoiceModeReal:
 
     @patch("cli._cprint")
     @patch("hermes_cli.config.load_config", side_effect=Exception("broken config"))
-    @patch("tools.voice_mode.check_voice_requirements",
+    @patch("speech.voice.mode.check_voice_requirements",
            return_value={"available": True, "details": "OK"})
-    @patch("tools.voice_mode.detect_audio_environment",
+    @patch("speech.voice.mode.detect_audio_environment",
            return_value={"available": True, "warnings": []})
     def test_config_exception_still_enables(self, _env, _req, _cfg, _cp):
         cli = _make_voice_cli()
@@ -141,7 +141,7 @@ class TestEnableVoiceModeReal:
 
     @patch("cli._cprint")
     @patch(
-        "tools.transcription_tools.start_local_mlx_worker",
+        "tools.transcription_mlx.start_local_mlx_worker",
         return_value=("worker-handle", {"success": True, "prewarm": True, "worker_pid": 123}),
     )
     @patch(
@@ -161,14 +161,14 @@ class TestEnableVoiceModeReal:
         },
     )
     @patch(
-        "tools.voice_mode.check_voice_requirements",
+        "speech.voice.mode.check_voice_requirements",
         return_value={
             "available": True,
             "details": "OK",
             "stt_readiness": {"ready": True},
         },
     )
-    @patch("tools.voice_mode.detect_audio_environment", return_value={"available": True, "warnings": []})
+    @patch("speech.voice.mode.detect_audio_environment", return_value={"available": True, "warnings": []})
     def test_local_mlx_worker_starts_before_enable(
         self, _env, _req, _cfg, mock_worker, _cp
     ):
@@ -190,10 +190,10 @@ class TestVoiceBeepConfigReal:
 
     @patch("cli._cprint")
     @patch("cli.threading.Thread")
-    @patch("tools.voice_mode.play_beep")
-    @patch("tools.voice_mode.create_audio_recorder")
+    @patch("speech.voice.mode.play_beep")
+    @patch("speech.voice.mode.create_audio_recorder")
     @patch(
-        "tools.voice_mode.check_voice_requirements",
+        "speech.voice.mode.check_voice_requirements",
         return_value={
             "available": True,
             "audio_available": True,
@@ -238,10 +238,10 @@ class TestMaxRecordingSecondsConfigReal:
     def _start_with_voice_cfg(self, voice_cfg):
         with patch("cli._cprint"), \
              patch("cli.threading.Thread", return_value=MagicMock(start=MagicMock())), \
-             patch("tools.voice_mode.play_beep"), \
-             patch("tools.voice_mode.create_audio_recorder") as mock_create, \
+             patch("speech.voice.mode.play_beep"), \
+             patch("speech.voice.mode.create_audio_recorder") as mock_create, \
              patch(
-                 "tools.voice_mode.check_voice_requirements",
+                 "speech.voice.mode.check_voice_requirements",
                  return_value={
                      "available": True,
                      "audio_available": True,
@@ -278,7 +278,7 @@ class TestDisableVoiceModeReal:
     """Tests _disable_voice_mode with real CLI instance."""
 
     @patch("cli._cprint")
-    @patch("tools.voice_mode.stop_playback")
+    @patch("speech.voice.mode.stop_playback")
     def test_all_flags_reset(self, _sp, _cp):
         cli = _make_voice_cli(_voice_mode=True, _voice_tts=True,
                               _voice_continuous=True)
@@ -288,8 +288,8 @@ class TestDisableVoiceModeReal:
         assert cli._voice_continuous is False
 
     @patch("cli._cprint")
-    @patch("tools.transcription_tools.stop_local_mlx_worker")
-    @patch("tools.voice_mode.stop_playback")
+    @patch("tools.transcription_mlx.stop_local_mlx_worker")
+    @patch("speech.voice.mode.stop_playback")
     def test_disable_stops_voice_scoped_mlx_worker(self, _sp, mock_stop_worker, _cp):
         worker = MagicMock()
         cli = _make_voice_cli(_voice_mode=True, _voice_mlx_worker=worker)
@@ -300,7 +300,7 @@ class TestDisableVoiceModeReal:
 
 
     @patch("cli._cprint")
-    @patch("tools.voice_mode.stop_playback", side_effect=RuntimeError("boom"))
+    @patch("speech.voice.mode.stop_playback", side_effect=RuntimeError("boom"))
     def test_stop_playback_exception_swallowed(self, _sp, _cp):
         cli = _make_voice_cli(_voice_mode=True)
         cli._disable_voice_mode()
@@ -342,7 +342,7 @@ class TestVoiceSpeakResponseReal:
     @patch("cli.os.path.getsize", return_value=1000)
     @patch("cli.os.path.isfile", return_value=True)
     @patch("cli.os.makedirs")
-    @patch("tools.voice_mode.play_audio_file")
+    @patch("speech.voice.mode.play_audio_file")
     @patch("tools.tts_tool.text_to_speech_tool")
     def test_play_audio_uses_returned_file_paths(
         self, mock_tts, mock_play, _mkd, _isf, _gsz, _unl, _cp
@@ -374,12 +374,12 @@ class TestVoiceStopAndTranscribeReal:
     @patch("cli._cprint")
     def test_guard_not_recording(self, _cp):
         cli = _make_voice_cli(_voice_recording=False)
-        with patch("tools.voice_mode.transcribe_recording") as mock_tr:
+        with patch("speech.voice.mode.transcribe_recording") as mock_tr:
             cli._voice_stop_and_transcribe()
             mock_tr.assert_not_called()
 
     @patch("cli._cprint")
-    @patch("tools.voice_mode.play_beep")
+    @patch("speech.voice.mode.play_beep")
     def test_no_speech_detected(self, _beep, _cp):
         recorder = MagicMock()
         recorder.stop.return_value = None
@@ -391,9 +391,9 @@ class TestVoiceStopAndTranscribeReal:
     @patch("cli.os.unlink")
     @patch("cli.os.path.isfile", return_value=True)
     @patch("hermes_cli.config.load_config", return_value={"stt": {}})
-    @patch("tools.voice_mode.transcribe_recording",
+    @patch("speech.voice.mode.transcribe_recording",
            return_value={"success": True, "transcript": "hello world"})
-    @patch("tools.voice_mode.play_beep")
+    @patch("speech.voice.mode.play_beep")
     def test_successful_transcription_queues_input(
         self, _beep, _tr, _cfg, _isf, _unl, _cp
     ):
@@ -426,10 +426,10 @@ class TestVoiceStopAndTranscribeReal:
         },
     )
     @patch(
-        "tools.voice_mode.transcribe_recording",
+        "speech.voice.mode.transcribe_recording",
         return_value={"success": True, "transcript": "hello world"},
     )
-    @patch("tools.voice_mode.play_beep")
+    @patch("speech.voice.mode.play_beep")
     def test_successful_transcription_attaches_audio_profile(
         self, _beep, _tr, _profile, _cfg, _isf, _unl, _cp
     ):
@@ -453,9 +453,9 @@ class TestVoiceStopAndTranscribeReal:
                  "hermes_cli.config.load_config",
                  return_value={"stt": {"provider": "openai", "model": "whisper-1"}},
              ), \
-             patch("tools.voice_mode.transcribe_recording",
+             patch("speech.voice.mode.transcribe_recording",
                    return_value={"success": True, "transcript": "hello"}) as mock_transcribe, \
-             patch("tools.voice_mode.play_beep"):
+             patch("speech.voice.mode.play_beep"):
             cli._voice_stop_and_transcribe()
 
         messages = [call.args[0] for call in mock_print.call_args_list]
@@ -469,7 +469,7 @@ class TestVoiceStopAndTranscribeReal:
 
     @patch("cli._cprint")
     @patch("cli.os.path.isfile", return_value=False)
-    @patch("tools.voice_mode.transcribe_recording", return_value={"success": True, "transcript": "late text"})
+    @patch("speech.voice.mode.transcribe_recording", return_value={"success": True, "transcript": "late text"})
     def test_cancel_event_drops_late_worker_result(self, mock_transcribe, _isf, _cp):
         recorder = MagicMock()
         recorder.stop.return_value = "/tmp/test.wav"
@@ -502,7 +502,7 @@ class TestVoiceBargeCaptureSubmit:
         wav.write_bytes(b"RIFF")
 
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {"success": True, "transcript": "stop, do it differently"},
         )
 
@@ -524,7 +524,7 @@ class TestVoiceBargeCaptureSubmit:
         cli._voice_start_recording = lambda: restarted.set()
 
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {"success": True, "transcript": "", "no_speech": True},
         )
 
@@ -549,7 +549,7 @@ class TestVoiceBargeCaptureSubmit:
         cli._voice_start_recording = lambda: restarted.set()
 
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {
                 "success": True,
                 "transcript": "네 방금 네 방금도 제 답변이 그대로 다시 입력됐어요.",
@@ -573,7 +573,7 @@ class TestVoiceBargeCaptureSubmit:
         wav.write_bytes(b"RIFF")
 
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {
                 "success": True,
                 "transcript": "actually can you check my calendar for tomorrow",
@@ -596,7 +596,7 @@ class TestVoiceBargeCaptureSubmit:
         wav.write_bytes(b"RIFF")
 
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {"success": True, "transcript": "stop, do it differently"},
         )
 
@@ -625,9 +625,9 @@ class TestVoiceFullDuplexListener:
             "hermes_cli.config.load_config",
             lambda: {"voice": dict(voice_cfg or {"barge_in": True})},
         )
-        monkeypatch.setattr("tools.voice_mode.full_duplex_listen", listen)
-        monkeypatch.setattr("tools.voice_mode.is_audio_output_active", lambda: False)
-        monkeypatch.setattr("tools.voice_mode.stop_playback", lambda: None)
+        monkeypatch.setattr("speech.voice.mode.full_duplex_listen", listen)
+        monkeypatch.setattr("speech.voice.mode.is_audio_output_active", lambda: False)
+        monkeypatch.setattr("speech.voice.mode.stop_playback", lambda: None)
         return cli
 
     def test_generation_trip_interrupts_agent_and_submits(self, monkeypatch, tmp_path):
@@ -646,7 +646,7 @@ class TestVoiceFullDuplexListener:
         pipe_stop = threading.Event()
         cli._voice_tts_stop = pipe_stop
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {"success": True, "transcript": "actually wait"},
         )
 
@@ -704,11 +704,11 @@ class TestVoiceFullDuplexListener:
         disabled = []
         cli._disable_voice_mode = lambda: disabled.append(True)
         monkeypatch.setattr(
-            "tools.voice_mode.transcribe_recording",
+            "speech.voice.mode.transcribe_recording",
             lambda path, model=None: {"success": True, "transcript": "stop"},
         )
         monkeypatch.setattr(
-            "tools.voice_mode_transcript.is_voice_stop_phrase",
+            "speech.voice_mode_transcript.is_voice_stop_phrase",
             lambda text: text.strip().lower() == "stop",
         )
 
@@ -738,7 +738,7 @@ class TestTypedVoiceStop:
         # Hermetic: don't let a dev machine's voice.stop_phrases config
         # change which utterances count as a stop phrase.
         monkeypatch.setattr(
-            "tools.voice_mode_transcript._load_voice_stop_phrases", lambda: ("stop",)
+            "speech.voice_mode_transcript._load_voice_stop_phrases", lambda: ("stop",)
         )
 
     def test_typed_stop_ends_voice_chat_when_voice_on(self):

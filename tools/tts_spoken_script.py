@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
-from tools.tts_text_normalize import prepare_spoken_text
+from speech.synthesis.text_normalize import prepare_spoken_text
 from utils import is_truthy_value
 
 logger = logging.getLogger("tools.tts_spoken_script")

@@ -66,7 +66,7 @@ class MLXWhisperWorker:
         return "\n".join(self._stderr_lines[-20:])
 
     def _child_env(self) -> dict[str, str]:
-        from tools.environments.local import served_profile_child_env
+        from terminal_backends.local import served_profile_child_env
 
         env = served_profile_child_env(inherit_credentials=False)
         for config_key, env_key in (

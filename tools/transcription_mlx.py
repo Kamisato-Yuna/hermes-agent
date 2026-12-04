@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from hermes_cli._subprocess_compat import windows_hide_flags
-from tools.transcription_audio import _probe_audio_duration
+from speech.transcription.audio import _probe_audio_duration
 
 logger = logging.getLogger(__name__)
 
@@ -257,7 +257,7 @@ def _mlx_numeric_config_errors(config: dict[str, Any]) -> list[str]:
 
 def _mlx_child_env(mlx_cfg: dict[str, Any]) -> dict[str, str]:
     """Build the child environment without inheriting Hermes credentials."""
-    from tools.environments.local import served_profile_child_env
+    from terminal_backends.local import served_profile_child_env
 
     child_env = served_profile_child_env(inherit_credentials=False)
     for key in ("HF_HOME", "HF_ENDPOINT", "HF_API_ENDPOINT", "HF_XET_HIGH_PERFORMANCE"):
@@ -290,7 +290,7 @@ def check_local_mlx_requirements(
 ) -> dict[str, Any]:
     """Check the isolated MLX runtime without loading or downloading the model."""
     if stt_config is None:
-        from tools.transcription_tools import _load_stt_config
+        from speech.transcription.transcriber import _load_stt_config
         stt_config = _load_stt_config()
     stt_config = stt_config if isinstance(stt_config, dict) else {}
     raw_mlx_cfg = stt_config.get("mlx")
@@ -396,7 +396,7 @@ def _create_mlx_warmup_wav() -> str:
 def prewarm_local_mlx(stt_config: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Load the MLX model with a temporary tone before voice capture begins."""
     if stt_config is None:
-        from tools.transcription_tools import _load_stt_config
+        from speech.transcription.transcriber import _load_stt_config
         stt_config = _load_stt_config()
     stt_config = stt_config if isinstance(stt_config, dict) else {}
     readiness = check_local_mlx_requirements(stt_config)
@@ -436,7 +436,7 @@ def start_local_mlx_worker(
 ) -> tuple[Optional[Any], dict[str, Any]]:
     """Start a Voice Mode scoped MLX worker and optionally load its model."""
     if stt_config is None:
-        from tools.transcription_tools import _load_stt_config
+        from speech.transcription.transcriber import _load_stt_config
         stt_config = _load_stt_config()
     stt_config = stt_config if isinstance(stt_config, dict) else {}
     readiness = check_local_mlx_requirements(stt_config)
