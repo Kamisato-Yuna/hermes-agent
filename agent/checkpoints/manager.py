@@ -433,6 +433,32 @@ def _git_env(
     return env
 
 
+def _discard_timed_out_index_lock(index_file: Optional[Path], started_at: float) -> None:
+    """Remove the ``<index_file>.lock`` a timed-out git call left behind.
+
+    ``subprocess.run(timeout=...)`` kills the child, but that child is the only
+    thing that would have released git's own index lock: every later index
+    operation then refuses with "Unable to create ...: File exists". One slow
+    ``git add -A`` therefore wedged the project's checkpoints permanently —
+    the timeout log followed, forever, by lock errors — until someone deleted
+    the file by hand.
+
+    Only a lock this call can have taken is removed: *started_at* is read just
+    before the spawn, so a lock that already existed (another git's, possibly
+    still live) is older than it and stays. Never raises — this runs inside an
+    error path whose contract is to return a failure tuple.
+    """
+    if index_file is None:
+        return
+    lock = Path(str(index_file) + ".lock")
+    try:
+        if lock.stat().st_mtime < started_at:
+            return
+        lock.unlink()
+    except OSError:
+        logger.debug("Could not remove abandoned index lock %s", lock, exc_info=True)
+
+
 def _run_git(
     args: list[str],
     store: Path,
@@ -470,6 +496,8 @@ def _run_git(
     try:
         # NUL-delimited git output contains literal filenames, not text lines.
         text_options = {} if "-z" in args else {"text": True, "encoding": "utf-8", "errors": "replace"}
+        # Read before the spawn: it bounds which index lock this call may clean up on timeout.
+        started_at = time.time()
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -496,6 +524,7 @@ def _run_git(
     except subprocess.TimeoutExpired:
         msg = f"git timed out after {timeout}s: {' '.join(cmd)}"
         logger.error(msg, exc_info=True)
+        _discard_timed_out_index_lock(index_file, started_at)
         return False, "", msg
     except FileNotFoundError as exc:
         missing_target = getattr(exc, "filename", None)

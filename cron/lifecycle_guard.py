@@ -9,6 +9,7 @@ anchored on concrete command identifiers — so they cannot fire on prose. Defen
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -16,6 +17,8 @@ import shlex
 import signal
 import stat
 import sys
+import threading
+import time
 from itertools import pairwise
 from pathlib import Path
 from typing import Callable, Iterator, Optional
@@ -110,6 +113,44 @@ HOST_INTERPRETER_KILL_REJECTION = (
     "Stop only the process you own instead: process(action=\"kill\", session_id=\"proc_…\") "
     "for a background job Hermes started, or kill/taskkill by its explicit PID."
 )
+
+
+# --- audit trail for refused host-interpreter kills ----------------------------------------------
+# A refused interpreter-image kill is the one refusal whose aftermath is invisible: when the guard
+# misses, the gateway dies with no exit path and nothing names the caller. The guard always runs
+# inside the gateway, so its own pid is the gateway's — the caller identity that matters is the
+# session the tool call came from. Logged under ``gateway.*`` so it lands in gateway.log.
+_audit_logger = logging.getLogger("gateway.lifecycle_guard")
+# Same command, same session, same minute: one line. A retrying agent must not flood the log; a
+# genuinely new attempt still gets its line a minute later.
+_AUDIT_REPEAT_WINDOW_S = 60.0
+_AUDIT_MAX_ENTRIES = 256
+_audit_seen: dict[str, tuple[float, int]] = {}
+_audit_lock = threading.Lock()
+
+
+def record_refusal(text: str, *, surface: str, session_key: Optional[str] = None) -> None:
+    """Audit one refused host-interpreter kill. Never raises, never expands what gets logged."""
+    try:
+        preview = " ".join(str(text).split())[:500]
+        signature = hashlib.sha256(f"{session_key}\0{preview}".encode("utf-8", "replace")).hexdigest()[:16]
+        now = time.monotonic()
+        with _audit_lock:
+            seen = _audit_seen.get(signature)
+            if seen is not None and now - seen[0] < _AUDIT_REPEAT_WINDOW_S:
+                _audit_seen[signature] = (seen[0], seen[1] + 1)
+                return
+            repeat = 0 if seen is None else seen[1]
+            if len(_audit_seen) >= _AUDIT_MAX_ENTRIES:
+                _audit_seen.clear()
+            _audit_seen[signature] = (now, 0)
+        _audit_logger.warning(
+            "lifecycle guard refused a host-interpreter kill (surface=%s, session=%s, repeated_earlier=%d, "
+            "signature=%s): command=%r",
+            surface, session_key or "<none>", repeat, signature, preview,
+        )
+    except Exception:  # a guard must never crash the call it guards
+        logger.debug("lifecycle guard audit write failed", exc_info=True)
 
 
 def _is_interpreter_image(value: str, *, substring: bool = False) -> bool:
