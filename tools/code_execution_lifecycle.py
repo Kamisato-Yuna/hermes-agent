@@ -136,11 +136,13 @@ def lifecycle_guard_rejection(code: str) -> Optional[str]:
         contains_gateway_lifecycle_command,
         contains_host_interpreter_kill,
         first_gateway_lifecycle_match,
+        record_refusal,
     )
 
     if not contains_gateway_lifecycle_command(code) or _is_inert_python(code):
         return None
     if contains_host_interpreter_kill(code):
+        record_refusal(code, surface="execute_code")
         return HOST_INTERPRETER_KILL_REJECTION
     matched = first_gateway_lifecycle_match(code)
     trigger = f" Matched `{matched[:_MAX_MATCH_CHARS]}` in the script." if matched else ""
