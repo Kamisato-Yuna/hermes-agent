@@ -1,0 +1,82 @@
+# Hermes Agent container image — internal registry build.
+#
+# Builds the production image and pushes it to the project's internal registry:
+#   registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent
+#
+# Runs on the 230 docker-executor runner (tag `hermes-image`), which has
+# /var/run/docker.sock mounted so jobs use the host's docker/buildx instead of
+# a nested daemon. The job image only provides the docker CLI and the buildx
+# plugin; the daemon is the host's.
+#
+# Build-time network to GitHub / nodejs.org / sqlite.org / npm / playwright CDN
+# goes through the 230 jump proxy (192.168.122.1:7891); the base image itself
+# comes from the internal registry, so docker.io is never contacted.
+#
+# Layer cache is stored in the registry (`--cache-to type=registry`), so a
+# later build on any runner reuses the dependency layers instead of
+# re-downloading them. Source-only changes still invalidate the COPY layers
+# below the dependency installs, as the Dockerfile intends.
+
+stages:
+  - image
+
+variables:
+  # GitLab injects CI_REGISTRY / CI_REGISTRY_USER / CI_REGISTRY_PASSWORD and
+  # resolves CI_REGISTRY_IMAGE to
+  # registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent for this project.
+  IMAGE_REF: "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+  CACHE_REF: "${CI_REGISTRY_IMAGE}:buildcache"
+  # Proxy the build containers use for build-time downloads. The 230 host
+  # listens on 192.168.122.1:7891 (mihomo libvirt bridge), reachable from the
+  # default docker bridge network.
+  BUILD_PROXY: "http://192.168.122.1:7891"
+  DOCKER_BUILDKIT: "1"
+
+build:image:
+  stage: image
+  image: registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/ci-builder:bookworm-node24
+  tags:
+    - hermes-image
+  # A registry push and a cache write must not race another build of the same
+  # project; serialize them.
+  resource_group: hermes-image-push
+  # This is a 15-45 min cold build and can exceed the runner default; ask for
+  # a generous but bounded window.
+  timeout: 2h
+  rules:
+    # Build on main and on version tags only. Feature branches do not spend
+    # the long build; run one manually if needed.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+    - when: manual
+      allow_failure: true
+  before_script:
+    # The job container has the host docker.sock but not the host's docker
+    # credentials; log the CLI in to the project registry so push and cache
+    # writes authenticate with the job's own token.
+    - docker version
+    - docker buildx version
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    # pm/uv.lock records the Tencent Cloud PyPI mirror (a local commit). The
+    # 230 build proxy cannot reach it; Aliyun is reachable. Rewrite the lock's
+    # mirror URL in the build context only — this is not committed back. The
+    # wheel hashes are unchanged (same files, different mirror host), so uv's
+    # verification still holds.
+    - sed -i 's#https://mirrors\.cloud\.tencent\.com/pypi/#https://mirrors.aliyun.com/pypi/#g' pm/uv.lock
+    - |
+      docker buildx build \
+        --build-arg "HTTP_PROXY=$BUILD_PROXY" \
+        --build-arg "HTTPS_PROXY=$BUILD_PROXY" \
+        --build-arg "http_proxy=$BUILD_PROXY" \
+        --build-arg "https_proxy=$BUILD_PROXY" \
+        --build-arg "NO_PROXY=localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.hytch.com,.fangte.com" \
+        --tag "$IMAGE_REF" \
+        --tag "${CI_REGISTRY_IMAGE}:latest" \
+        --cache-from "type=registry,ref=$CACHE_REF" \
+        --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
+        --provenance=false \
+        --push \
+        .
+  after_script:
+    - docker logout "$CI_REGISTRY" || true
