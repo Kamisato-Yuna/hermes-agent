@@ -5,7 +5,16 @@
 # Pinned by the multi-arch index digest: uv and node already come from pm's
 # sha-verified lock, and a tag alone would let the base drift under them.
 
-FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS sqlite_build
+# The base is mirrored into the internal registry (byte-identical, same digest)
+# so the air-gapped internal builder does not contact docker.io. BASE_IMAGE
+# defaults to that mirror; upstream CI and any other build can pass
+#   --build-arg BASE_IMAGE=debian:trixie-20261020@sha256:4c25...
+# to use docker.io instead. The pinned digest below is the one the mirror
+# serves, so overriding only the repository keeps the same bytes.
+ARG BASE_IMAGE=registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/debian-trixie:20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308
+#   skopeo copy --all docker://debian:trixie-20261020 \
+#     docker://registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/debian-trixie:20261020
+FROM ${BASE_IMAGE} AS sqlite_build
 ARG SQLITE_AUTOCONF_VERSION=3530400
 ARG SQLITE_SHA256=0e9483900e92cd5de8fd48d16bf9200145a61f7fd5be542a5ac81d8a9516eb9c
 RUN apt-get -o Acquire::Retries=3 update && \
@@ -44,7 +53,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
     make install
 
 # Same digest as sqlite_build: the built libsqlite must match this libc.
-FROM debian:trixie-20261020@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308 AS runtime_base
+FROM ${BASE_IMAGE} AS runtime_base
 
 # Disable Python stdout buffering to ensure logs are printed immediately.
 # Do not write .pyc files at runtime: /opt/hermes is immutable in the
