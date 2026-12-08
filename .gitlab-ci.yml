@@ -1,11 +1,22 @@
-# Hermes Agent container image — internal registry build.
+# Hermes Agent container image — internal build and distribution.
 #
-# Builds the production image and pushes it to the project's internal registry:
-#   registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent
+# Purpose: package the image and publish it to the project's internal registry,
+# so the special-assistant deployment and image upkeep can pull a fixed tag.
+# This pipeline does NOT run tests or lint (upstream GitHub Actions owns that);
+# it only builds and publishes.
+#
+# Image: registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent
+#
+# Tag policy — only a git tag with the FF prefix builds automatically:
+#   FF<x.y.z>       release     → image tags: <tag>, latest
+#   FFDev<x.y.z>    development → image tag:  <tag>
+#   (any other ref, manual)     → image tag:  <commit-sha>
+# Every image tag is applied in the SAME buildx build, so they all point at one
+# digest — no retag step, no manifest re-wrapping.
 #
 # Runs on the 230 docker-executor runner (tag `hermes-image`), which has
-# /var/run/docker.sock mounted so jobs use the host's docker/buildx instead of
-# a nested daemon. The job image only provides the docker CLI and the buildx
+# /var/run/docker.sock mounted so jobs use the host's buildx instead of a
+# nested daemon. The job image only provides the docker CLI and the buildx
 # plugin; the daemon is the host's.
 #
 # Build-time network to GitHub / nodejs.org / sqlite.org / npm / playwright CDN
@@ -16,15 +27,18 @@
 # later build on any runner reuses the dependency layers instead of
 # re-downloading them. Source-only changes still invalidate the COPY layers
 # below the dependency installs, as the Dockerfile intends.
+#
+# Stages are separated so a deploy stage can be added later without touching
+# build/publish:
+#   build    compile the image, tag it, push to the registry, write the cache
 
 stages:
-  - image
+  - build
 
 variables:
-  # GitLab injects CI_REGISTRY / CI_REGISTRY_USER / CI_REGISTRY_PASSWORD and
-  # resolves CI_REGISTRY_IMAGE to
+  # GitLab resolves CI_REGISTRY_IMAGE to
   # registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent for this project.
-  IMAGE_REF: "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+  SHA_REF: "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}"
   CACHE_REF: "${CI_REGISTRY_IMAGE}:buildcache"
   # Proxy the build containers use for build-time downloads. The 230 host
   # listens on 192.168.122.1:7891 (mihomo libvirt bridge), reachable from the
@@ -33,27 +47,24 @@ variables:
   DOCKER_BUILDKIT: "1"
 
 build:image:
-  stage: image
+  stage: build
   image: registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/ci-builder:bookworm-node24
   tags:
     - hermes-image
   # A registry push and a cache write must not race another build of the same
   # project; serialize them.
-  resource_group: hermes-image-push
-  # This is a 15-45 min cold build and can exceed the runner default; ask for
-  # a generous but bounded window.
+  resource_group: hermes-image
+  # Cold builds can run 15-45 min; ask for a generous but bounded window.
   timeout: 2h
   rules:
-    # Build on main and on version tags only. Feature branches do not spend
-    # the long build; run one manually if needed.
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - if: '$CI_COMMIT_TAG'
+    # Auto-build only for FF-family release/development tags. A main push,
+    # an MR, or any other tag does nothing.
+    - if: '$CI_COMMIT_TAG =~ /^FF/'
+    # Anything else can be built on demand; it publishes under the commit SHA
+    # only (no FF name to assign).
     - when: manual
       allow_failure: true
   before_script:
-    # The job container has the host docker.sock but not the host's docker
-    # credentials; log the CLI in to the project registry so push and cache
-    # writes authenticate with the job's own token.
     - docker version
     - docker buildx version
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
@@ -64,15 +75,29 @@ build:image:
     # wheel hashes are unchanged (same files, different mirror host), so uv's
     # verification still holds.
     - sed -i 's#https://mirrors\.cloud\.tencent\.com/pypi/#https://mirrors.aliyun.com/pypi/#g' pm/uv.lock
+    # Decide the image tags from the git tag. FFDev* is a development build
+    # (name only, no latest); FF* otherwise is a release (name + latest); any
+    # other ref (manual run) gets the commit SHA.
+    - |
+      if [ -n "${CI_COMMIT_TAG:-}" ] && [ "${CI_COMMIT_TAG#FFDev}" != "$CI_COMMIT_TAG" ]; then
+        IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG}"
+        echo "development build: image tag ${CI_COMMIT_TAG}"
+      elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+        IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG} --tag ${CI_REGISTRY_IMAGE}:latest"
+        echo "release build: image tags ${CI_COMMIT_TAG} + latest"
+      else
+        IMAGE_TAGS="--tag ${SHA_REF}"
+        echo "manual build: image tag ${CI_COMMIT_SHORT_SHA}"
+      fi
     - |
       docker buildx build \
+        --platform linux/amd64 \
         --build-arg "HTTP_PROXY=$BUILD_PROXY" \
         --build-arg "HTTPS_PROXY=$BUILD_PROXY" \
         --build-arg "http_proxy=$BUILD_PROXY" \
         --build-arg "https_proxy=$BUILD_PROXY" \
         --build-arg "NO_PROXY=localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.hytch.com,.fangte.com" \
-        --tag "$IMAGE_REF" \
-        --tag "${CI_REGISTRY_IMAGE}:latest" \
+        $IMAGE_TAGS \
         --cache-from "type=registry,ref=$CACHE_REF" \
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
         --provenance=false \
