@@ -7,10 +7,21 @@
 #
 # Image: registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent
 #
-# Tag policy — only a git tag with the FF prefix builds automatically:
-#   FF<x.y.z>       release     → image tags: <tag>, latest
-#   FFDev<x.y.z>    development → image tag:  <tag>
-#   (any other ref, manual)     → image tag:  <commit-sha>
+# Tag policy — only a tag in our own version shape builds automatically:
+#
+#   v<upstream>.<build>.FF       release     → image tags: <tag>, latest
+#   v<upstream>.<build>.FFDev    development → image tag:  <tag>
+#   (any other ref, manual)                   → image tag:  <commit-sha>
+#
+# `<upstream>` is the three-part version we track from NousResearch (`0.23.6`),
+# `<build>` is our own build number, and the trailing `FF`/`FFDev` names the
+# internal line. Example: `v0.23.6.0593613.FFDev`.
+#
+# The shape starts with `v` so it never looks like a random ref, and the
+# three-part core is exactly the SemVer our packaging tools compare against.
+# Upstream's own tags (`v0.23.6`, `v2026.9.24`) do NOT match this shape, so a
+# sync of upstream tags will not accidentally trigger an internal build.
+#
 # Every image tag is applied in the SAME buildx build, so they all point at one
 # digest — no retag step, no manifest re-wrapping.
 #
@@ -37,6 +48,9 @@ stages:
   - verify
 
 variables:
+  # Our internal tag shape: v<upstream three-part>.<build>.[FF|FFDev].
+  # Anchored, so only our own tags trigger; see the tag policy above.
+  INTERNAL_TAG_RE: '/^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9A-Za-z]+\.(FF|FFDev)$/'
   # GitLab resolves CI_REGISTRY_IMAGE to
   # registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent for this project.
   SHA_REF: "${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA}"
@@ -58,11 +72,11 @@ build:image:
   # Cold builds can run 15-45 min; ask for a generous but bounded window.
   timeout: 2h
   rules:
-    # Auto-build only for FF-family release/development tags. A main push,
-    # an MR, or any other tag does nothing.
-    - if: '$CI_COMMIT_TAG =~ /^FF/'
+    # Auto-build only for our internal version tags. A main push, an MR, an
+    # upstream tag, or any other ref does nothing.
+    - if: '$CI_COMMIT_TAG =~ $INTERNAL_TAG_RE'
     # Anything else can be built on demand; it publishes under the commit SHA
-    # only (no FF name to assign).
+    # only (no internal version name to assign).
     - when: manual
       allow_failure: true
   before_script:
@@ -81,51 +95,58 @@ build:image:
     # from `git status --porcelain`, so a rewritten lock file would mark every
     # image dirty. `--dirty` is deliberately NOT passed for the same reason.
     #
-    # Ordering note: GitLab checks out a shallow clone (GIT_DEPTH default 20),
-    # so `scripts/releases.distance` finds no release tag and returns nothing.
-    # The stamp then carries the commit alone and displayVersion becomes
-    # `git.<short>` — the commit is recovered, the +<distance> suffix is not.
-    # That is the honest degraded value; a full clone would cost ~889 MB per
-    # build. Version comparison needs a real `v*` tag anyway, and ours are `FF*`
-    # (STABLE_TAG_RE matches only `^v<core>$`), so distance would add nothing.
+    # Version identity comes straight from the tag, not from git history:
+    #   v0.23.6.0593613.FFDev  →  baseVersion=0.23.6  displayVersion=0.23.6.0593613.FFDev
+    #
+    # Splitting it this way matters. `baseVersion` is what plugin
+    # compatibility checks compare (plugins_manifest._version_tuple takes the
+    # first three segments), so it must stay the upstream-discipline
+    # `X.Y.Z`. `displayVersion` is what `hermes --version` prints, so it
+    # carries the full internal name. Putting the whole four-part string in
+    # baseVersion would leave FF/FFDev sitting in a version position where
+    # any strict SemVer comparison errors instead of degrading.
+    #
+    # Copying the base from the tag (rather than computing a distance) is also
+    # why this works on GitLab's shallow clone: no history is needed.
     - |
-      display="$(python3 -m scripts.releases.distance 2>/dev/null || true)"
       identity="--commit $CI_COMMIT_SHA"
-      case "$display" in
-        ''|git.*) ;;
-        *)
-          base="${display%%+*}"; development="${display#*+}"
-          case "$development" in
-            "$display") distance=0 ;;
-            [0-9]*) distance="${development%%.*}" ;;
-            *) distance=0 ;;
-          esac
-          identity="$identity --base-version $base --display-version $display --distance $distance"
-          ;;
-      esac
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        base="$(printf '%s' "$CI_COMMIT_TAG" | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\.[0-9A-Za-z]*\.\(FF\|FFDev\)$/\1/p')"
+        if [ -z "$base" ]; then
+          echo "tag $CI_COMMIT_TAG matched the build rule but not the version shape" >&2
+          exit 1
+        fi
+        identity="$identity --base-version $base --display-version ${CI_COMMIT_TAG#v} --distance 0"
+      else
+        # Manual run (no tag): record the commit; there is no version to name.
+        identity="$identity --distance 0"
+      fi
       python3 scripts/write_install_stamp.py --output install-stamp.json \
         --distribution docker --update-mechanism external --source ci $identity
-      python3 -c 'import json,sys; d=json.load(open("install-stamp.json")); print("stamp commit=%s source=%s display=%s" % (d["commit"], d["source"], d["displayVersion"])); sys.exit(0 if d["commit"] != "0"*40 else 1)'
+      python3 -c 'import json,sys; d=json.load(open("install-stamp.json")); print("stamp commit=%s source=%s base=%s display=%s" % (d["commit"], d["source"], d["baseVersion"], d["displayVersion"])); sys.exit(0 if d["commit"] != "0"*40 else 1)'
     # pm/uv.lock records the Tencent Cloud PyPI mirror (a local commit). The
     # 230 build proxy cannot reach it; Aliyun is reachable. Rewrite the lock's
     # mirror URL in the build context only — this is not committed back. The
     # wheel hashes are unchanged (same files, different mirror host), so uv's
     # verification still holds.
     - sed -i 's#https://mirrors\.cloud\.tencent\.com/pypi/#https://mirrors.aliyun.com/pypi/#g' pm/uv.lock
-    # Decide the image tags from the git tag. FFDev* is a development build
-    # (name only, no latest); FF* otherwise is a release (name + latest); any
-    # other ref (manual run) gets the commit SHA.
+    # Image tags: an FFDev tag publishes only its own name; an FF tag also
+    # moves `latest`; a manual run publishes under the commit SHA.
     - |
-      if [ -n "${CI_COMMIT_TAG:-}" ] && [ "${CI_COMMIT_TAG#FFDev}" != "$CI_COMMIT_TAG" ]; then
-        IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG}"
-        echo "development build: image tag ${CI_COMMIT_TAG}"
-      elif [ -n "${CI_COMMIT_TAG:-}" ]; then
-        IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG} --tag ${CI_REGISTRY_IMAGE}:latest"
-        echo "release build: image tags ${CI_COMMIT_TAG} + latest"
-      else
-        IMAGE_TAGS="--tag ${SHA_REF}"
-        echo "manual build: image tag ${CI_COMMIT_SHORT_SHA}"
-      fi
+      case "${CI_COMMIT_TAG:-}" in
+        *.FFDev)
+          IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG}"
+          echo "development build: image tag ${CI_COMMIT_TAG}"
+          ;;
+        *.FF)
+          IMAGE_TAGS="--tag ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG} --tag ${CI_REGISTRY_IMAGE}:latest"
+          echo "release build: image tags ${CI_COMMIT_TAG} + latest"
+          ;;
+        *)
+          IMAGE_TAGS="--tag ${SHA_REF}"
+          echo "manual build: image tag ${CI_COMMIT_SHORT_SHA}"
+          ;;
+      esac
     - |
       docker buildx build \
         --platform linux/amd64 \
@@ -157,7 +178,7 @@ verify:provenance:
   needs:
     - job: build:image
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^FF/'
+    - if: '$CI_COMMIT_TAG =~ $INTERNAL_TAG_RE'
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
   script:
@@ -173,12 +194,11 @@ verify:provenance:
         echo "provenance mismatch: the image does not carry this commit" >&2
         exit 1
       fi
-      # The runtime surface is what operators actually read; check it too.
-      # The stamp's displayVersion uses git's 7-char short form
-      # (`git.<short>`), while CI_COMMIT_SHORT_SHA is 8 chars — compare the
-      # 7-char prefix or this asserts on a correct image.
-      SHORT7="$(echo "$CI_COMMIT_SHA" | cut -c1-7)"
-      docker run --rm --entrypoint /bin/sh "$REF" -c 'hermes --version' | grep -q "$SHORT7" \
+      # `hermes --version` prints displayVersion, which for a tagged build is
+      # the tag itself without the leading `v` — check the name that operators
+      # will actually read, not just the stamp file.
+      WANT_DISPLAY="${CI_COMMIT_TAG#v}"
+      docker run --rm --entrypoint /bin/sh "$REF" -c 'hermes --version' | grep -q "$WANT_DISPLAY" \
         || { echo "hermes --version does not name the commit ($SHORT7)" >&2; exit 1; }
   after_script:
     - docker logout "$CI_REGISTRY" || true
