@@ -204,7 +204,13 @@ def _borrowed(authority, scope, servers, names, cwd, *, partial=False):
             held.users += 1
         try:
             if len(connected) != len(names) and not partial:
-                raise AuthorityRefusal('acp_mcp_discovery_failed')
+                # A single editor server being down (network blip, proxy hiccup, a park in
+                # progress) used to fail the whole turn with acp_mcp_discovery_failed. Losing
+                # one toolset is far cheaper than losing the user's whole message, so run
+                # without it and say so: the model simply does not see that server's tools.
+                missing = sorted({names[i] for i in names if i not in connected})
+                logger.warning("Editor MCP server(s) %s unavailable; continuing this turn without "
+                               "them (degraded, not failed)", ", ".join(missing))
             toolsets = {f'mcp-{names[i]}' for i in connected}
             tools = [n for n in registry.get_all_tool_names() if registry.get_toolset_for_tool(n) in toolsets]
             yield {n: registry.get_schema(n) for n in sorted(tools)}, connected
@@ -499,8 +505,21 @@ def editor_mcp_scope(authority, policy):
     servers = getattr(authority, '_local_editor_mcp', {}).get(data['scope'])
     if servers is None:
         raise AuthorityRefusal('launch_credentials_unavailable')
-    with _borrowed(authority, data['scope'], servers, _frozen_names(data, servers), policy.cwd) as (schemas, _):
+    names = _frozen_names(data, servers)
+    with _borrowed(authority, data['scope'], servers, names, policy.cwd) as (schemas, connected):
         if schemas != data['schemas']:
-            # Drift is re-frozen by the drain before a claim; inside an execution the manifest never changes.
-            raise AuthorityRefusal('acp_mcp_schema_changed')
+            # A server that failed discovery drops out of `connected` and takes its tools with it.
+            # That is a degraded turn, not a manifest change: the same tools the frozen manifest
+            # holds for the servers that DID connect, nothing else. Anything else is real drift.
+            from tools.registry import registry
+            live = {f'mcp-{names[i]}' for i in connected}
+            expected = {k: v for k, v in data['schemas'].items()
+                        if registry.get_toolset_for_tool(k) in live}
+            if schemas == expected:
+                logger.warning("Editor MCP server(s) %s down; running this turn with the rest "
+                               "(degraded, not failed)",
+                               ", ".join(sorted({names[i] for i in names if i not in connected})))
+            else:
+                # Drift is re-frozen by the drain before a claim; inside an execution the manifest never changes.
+                raise AuthorityRefusal('acp_mcp_schema_changed')
         yield
