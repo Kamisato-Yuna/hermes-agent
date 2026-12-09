@@ -1,0 +1,53 @@
+# CI job image for the internal image pipeline.
+#
+# The build and verify jobs only need a docker CLI with the buildx plugin; the
+# daemon is the runner host's (mounted docker.sock). This image supplies exactly
+# that and nothing else, pinned so a rebuild is byte-reproducible.
+#
+# Published as:
+#   registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/ci-builder:bookworm-node24
+#
+# Build (from this directory, through the 230 proxy):
+#   docker build -f Dockerfile.ci-builder \
+#     --build-arg HTTP_PROXY=http://192.168.122.1:7891 \
+#     --build-arg HTTPS_PROXY=http://192.168.122.1:7891 \
+#     -t registry-tdcode.hytch.com/rdc/aiproject/agents/hermes-agent/ci-builder:bookworm-node24 .
+#
+# This file exists because the image previously lived only on the runner host:
+# the registry had no ci-builder repository, so a host rebuild or a new runner
+# would have broken every pipeline job at once. Keep it buildable.
+
+# The base is the internal mirror of node:24-bookworm (drawn from docker.io once
+# and re-published inside the network), so the 230 builder — which cannot reach
+# docker.io — can still rebuild this image. Override BASE_IMAGE to build
+# elsewhere:
+#   --build-arg BASE_IMAGE=node:24-bookworm
+ARG BASE_IMAGE=registry-tdcode.hytch.com/rdc/nexus/nexus-universal/ci/node:24-bookworm@sha256:aca79828f8a4afc627f189387c965625bcc419233946210a3b9522d90a59b5c6
+FROM ${BASE_IMAGE}
+
+ARG DOCKER_CLI_VERSION=27.5.1
+ARG BUILDX_VERSION=0.30.1
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+
+# Static docker CLI + buildx plugin. The daemon comes from the mounted socket,
+# so this installs the client only — no dockerd, no containerd.
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64) cli_arch="x86_64"; bx_arch="amd64" ;; \
+        arm64) cli_arch="aarch64"; bx_arch="arm64" ;; \
+        *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 5 --retry-all-errors -o /tmp/docker.tgz \
+        "https://download.docker.com/linux/static/stable/${cli_arch}/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    tar -xzf /tmp/docker.tgz -C /tmp; \
+    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker /tmp/docker.tgz; \
+    mkdir -p /usr/local/lib/docker/cli-plugins; \
+    curl -fsSL --retry 5 --retry-all-errors -o /usr/local/lib/docker/cli-plugins/docker-buildx \
+        "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-${bx_arch}"; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-buildx; \
+    docker --version; docker buildx version
+
+CMD ["node"]
