@@ -139,7 +139,7 @@ smbfs cat "//ftdytool.hytch.com/FTDY/hq_tool/markdown/梁伟添 离职交接.md"
 - 没有挂载，因此没有本地路径。程序不能直接 `open()` 共享文件，必须先 `get`。
 - 只支持整文件读写，不支持随机读写。
 - 每次调用新建一次 SMB 会话。大量小文件会慢，先批量 `get` 再本地处理。
-- 大文件先下载到 `/opt/data/cache/`，不要用 `/tmp`。
+- 大文件先下载到 `/opt/data/cache/`，不要用 `/tmp`。<!-- no-tmp: ok — this line forbids /tmp; it names no scratch path to use -->
 
 ## 排错
 
