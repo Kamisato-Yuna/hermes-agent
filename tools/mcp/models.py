@@ -76,8 +76,13 @@ _MAX_RECONNECT_RETRIES = 5
 _MAX_INITIAL_CONNECT_RETRIES = 3
 _MAX_BACKOFF_SECONDS = 60
 _RECYCLED_RECONNECT_TIMEOUT = 15.0
-_PARKED_RETRY_INTERVAL = 300
-_PARKED_PROBE_BACKOFF_MAX = 3600
+# Kept short (was 300) so a transient network/proxy blip that briefly kills a healthy remote
+# server is re-probed within a minute instead of stranding the session for 5+ minutes.
+_PARKED_RETRY_INTERVAL = 60
+# Cap for the parked self-probe backoff: each consecutive still-failed probe doubles the wait from
+# _PARKED_RETRY_INTERVAL up to this ceiling, so a server whose failure is provably persistent (a
+# duplicate stdio instance holding a single-writer lock) stops re-spawning a doomed child forever.
+_PARKED_PROBE_BACKOFF_MAX = 1800
 _STDIO_RESPAWN_WAIT_SEC = 15.0
 _DEFAULT_KEEPALIVE_INTERVAL = 180
 _MIN_KEEPALIVE_INTERVAL = 5
