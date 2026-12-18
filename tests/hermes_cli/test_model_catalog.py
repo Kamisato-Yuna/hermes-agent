@@ -264,10 +264,19 @@ class TestFallbackChain:
     PRIMARY = "https://hermes-assets.nousresearch.com/api/model-catalog.json"
     DOCS = "https://hermes-agent.nousresearch.com/docs/api/model-catalog.json"
     NEW_RAW = (
-        "https://raw.githubusercontent.com/Kamisato-Yuna/hermes-agent"
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent"
         "/main/apps/docs/public/api/model-catalog.json"
     )
     LEGACY_RAW = (
+        "https://raw.githubusercontent.com/NousResearch/hermes-agent"
+        "/main/website/static/api/model-catalog.json"
+    )
+    # The internal mirror fork only adds copies AFTER the official chain, never replaces them.
+    FORK_NEW_RAW = (
+        "https://raw.githubusercontent.com/Kamisato-Yuna/hermes-agent"
+        "/main/apps/docs/public/api/model-catalog.json"
+    )
+    FORK_LEGACY_RAW = (
         "https://raw.githubusercontent.com/Kamisato-Yuna/hermes-agent"
         "/main/website/static/api/model-catalog.json"
     )
@@ -323,6 +332,23 @@ class TestFallbackChain:
         assert isinstance(result, model_catalog.Changed)
         assert calls == [self.PRIMARY, self.DOCS, self.NEW_RAW, self.LEGACY_RAW], (
             "the legacy raw fallback URL was removed from the chain"
+        )
+
+    def test_internal_fork_mirrors_follow_the_official_chain(self, isolated_home):
+        """The fork copies are extra fallbacks: every official source is tried first."""
+        from hermes_cli import model_catalog
+        calls: list[str] = []
+
+        def fake_fetch(url, timeout):
+            calls.append(url)
+            return None
+
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
+            model_catalog._fetch_manifest_with_fallback(self.PRIMARY, 5.0)
+
+        assert calls == [self.PRIMARY, self.DOCS, self.NEW_RAW, self.LEGACY_RAW,
+                         self.FORK_NEW_RAW, self.FORK_LEGACY_RAW], (
+            "official sources must come first; the fork mirrors are additional fallbacks"
         )
 
 
