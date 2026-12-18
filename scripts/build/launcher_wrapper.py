@@ -17,7 +17,8 @@ The wrapper replaces everything the old rust shim + its sidecar did
     on sys.path (same order, same reason as the old shim: the repo's
     hermes_cli wins over anything stale in site-packages — the sealed
     payload's venv has no working editable install, its pointer names the
-    BUILD machine). The site entry goes through ``site.addsitedir()`` —
+    BUILD machine). An explicitly configured HERMES_EXTRA_PYTHONPATH follows
+    those entries. The site entry goes through ``site.addsitedir()`` —
     the only mechanism that runs ``.pth`` files — because pywin32.pth is
     what puts win32\\lib on sys.path and therefore what makes
     ``import pywintypes`` resolve on Windows bundles (portalocker's
@@ -56,10 +57,15 @@ def launcher_dir(argv0):
     return os.path.dirname(os.path.abspath(argv0))
 
 
-def payload_sys_paths(here):
+def payload_sys_paths(here, environ=None):
     """Import roots for the sealed payload: repo first (wins), then the
-    venv's dependency tree — mirroring the old shim's PYTHONPATH order."""
-    return [_join_rel(here, HERMES_REPO_REL), _join_rel(here, HERMES_SITE_REL)]
+    venv's dependency tree, then explicitly configured extra roots."""
+    environ = os.environ if environ is None else environ
+    entries = [_join_rel(here, HERMES_REPO_REL), _join_rel(here, HERMES_SITE_REL)]
+    extra = environ.get("HERMES_EXTRA_PYTHONPATH")
+    if extra:
+        entries.extend(extra.split(os.pathsep))
+    return entries
 
 
 def default_pycache_dir(environ):
@@ -83,7 +89,8 @@ def configure(here, environ=None):
     # the stdlib entirely.
     environ.pop("PYTHONPATH", None)
     environ.pop("PYTHONHOME", None)
-    repo_entry, site_entry = payload_sys_paths(here)
+    entries = payload_sys_paths(here, environ)
+    repo_entry, site_entry, *extra_entries = entries
     # Repo snapshot first — its hermes_cli wins over anything stale in
     # site-packages (the sealed payload has no working editable install).
     sys.path.insert(0, repo_entry)
@@ -98,6 +105,10 @@ def configure(here, environ=None):
     if site_entry in sys.path:
         sys.path.remove(site_entry)
     sys.path.insert(1 if sys.path and sys.path[0] == repo_entry else 0, site_entry)
+    # Keep the payload site directory on the addsitedir() path above so its
+    # .pth files run; explicit extra roots follow repo/site and precede those
+    # .pth-added roots, matching PYTHONPATH initialization on POSIX.
+    sys.path[2:2] = extra_entries
     if not environ.get("PYTHONPYCACHEPREFIX"):
         # A baked payload reads its own source-adjacent __pycache__ dirs
         # (Python's default lookup). sys.pycache_prefix must stay UNSET here:
@@ -113,7 +124,7 @@ def configure(here, environ=None):
                 # startup, but setting it in os.environ cannot retro-activate
                 # it — sys.pycache_prefix is the live switch.
                 sys.pycache_prefix = default
-    return [repo_entry, site_entry]
+    return entries
 
 
 def main(argv=None):
