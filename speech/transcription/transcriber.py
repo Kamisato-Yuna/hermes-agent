@@ -480,19 +480,21 @@ def _transcribe_prepared_audio(
     *,
     cancel_event: Optional[threading.Event] = None,
     mlx_worker: Optional[Any] = None,
+    route: Optional[tuple[str, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Transcribe a validated audio file with the configured STT provider. ``model`` overrides the
     config default; ``source`` is a caller-surface label (``"gateway"``, ``"voice_mode"``) forwarded
-    to the ``pre_transcription`` hook only."""
+    to the ``pre_transcription`` hook only. ``route`` is a ``(provider, stt config)`` pair the caller
+    already checked, used instead of resolving the profile's config again."""
     # Validate before provider resolution so invalid files can't trigger provider setup
     # or lazy installation; the remote-upload size cap applies to non-local only.
     error = _read_block_error(file_path) or _validate_audio_file(file_path, enforce_size_limit=False)
     if error:
         return error
-    stt_config = _load_stt_config()
+    provider, stt_config = route or (None, _load_stt_config())
     if not is_stt_enabled(stt_config):
         return _error_result("STT is disabled in config.yaml (stt.enabled: false).")
-    provider = _action_provider(stt_config)
+    provider = provider or _action_provider(stt_config)
     remote = not _is_local_stt_provider(provider)
     with ExitStack() as cleanup:
         # Never overwrite a neighboring WAV or leave converted voice notes behind.
@@ -650,9 +652,11 @@ def transcribe_audio(
     *,
     cancel_event: Optional[threading.Event] = None,
     mlx_worker: Optional[Any] = None,
+    route: Optional[tuple[str, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Validate, preprocess supported inputs, and dispatch transcription. ``source`` is a caller-surface
-    label (``"gateway"``, ``"voice_mode"``) forwarded to the ``pre_transcription`` hook only."""
+    label (``"gateway"``, ``"voice_mode"``) forwarded to the ``pre_transcription`` hook only; ``route``
+    pins a checked ``(provider, stt config)`` pair (see :func:`_transcribe_prepared_audio`)."""
     from tools.context import host_feature_refusal
     if refusal := host_feature_refusal("transcription", "Transcription"):
         return {"success": False, "transcript": "", "error": refusal}
@@ -673,7 +677,7 @@ def transcribe_audio(
         return (_validate_audio_file(prepared_path, enforce_size_limit=False)
                 or _transcribe_prepared_audio(
                     prepared_path, model, source, cancel_event=cancel_event,
-                    mlx_worker=mlx_worker))
+                    mlx_worker=mlx_worker, route=route))
     finally:
         if cleanup_dir:
             shutil.rmtree(cleanup_dir, ignore_errors=True)
