@@ -341,7 +341,6 @@ class TestFallbackChain:
 
         def fake_fetch(url, timeout):
             calls.append(url)
-            return None
 
         with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
             model_catalog._fetch_manifest_with_fallback(self.PRIMARY, 5.0)
