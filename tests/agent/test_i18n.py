@@ -93,14 +93,23 @@ def test_catalog_values_have_no_escaped_newlines(lang: str):
 
 
 def test_default_when_nothing_set(monkeypatch, tmp_path):
-    """With no env var and no config override (or an empty language key), falls back to English."""
+    """With no env var and no config override, the shipped default is Chinese: this fork's product
+    intent is a zh interface, not upstream's en. An explicitly empty language key still reads as
+    "nothing selected" and falls back to ``DEFAULT_LANGUAGE`` (en), as before."""
     monkeypatch.delenv("HERMES_LANGUAGE", raising=False)
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     i18n.reset_language_cache()
-    assert i18n.get_language() == "en"
+    assert i18n.get_language() == "zh"
     (tmp_path / "config.yaml").write_text("display:\n  language: ''\n", encoding="utf-8")
     i18n.reset_language_cache()
     assert i18n.get_language() == "en"
+
+
+def test_shipped_default_config_ships_chinese():
+    """Pin the product default itself, so a sync that restores upstream's ``en`` fails here."""
+    from hermes_cli.config_defaults import DEFAULT_CONFIG
+
+    assert DEFAULT_CONFIG["display"]["language"] == "zh"
 
 
 def test_language_is_per_profile_under_multiplex(monkeypatch, tmp_path):

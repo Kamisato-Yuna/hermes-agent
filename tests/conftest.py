@@ -340,6 +340,14 @@ def _hermetic_environment(tmp_path, tmp_path_factory, monkeypatch):
     for name in _HERMES_BEHAVIORAL_VARS:
         monkeypatch.delenv(name, raising=False)
 
+    # This fork ships a non-English UI default (``display.language: zh``), while tests assert
+    # the English copy of user-facing text. Pin the explicit override for every test home:
+    # it is narrower than writing ``config.yaml`` into the fake home, which would change
+    # fresh-install/config-write semantics for tests that expect no config file yet. Tests of
+    # language resolution (default value, HERMES_LANGUAGE precedence, layered catalogs) delete
+    # the variable themselves and keep asserting the real default.
+    monkeypatch.setenv("HERMES_LANGUAGE", "en")
+
     # Honcho's fallback host/config resolution legitimately reads the user's
     # global ~/.honcho/config.json. Keep HOME stable (subprocess tests depend
     # on it), but pin the host so ordinary tests cannot inherit a developer's

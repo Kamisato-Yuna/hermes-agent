@@ -15,6 +15,9 @@ def test_undo_hint_then_rollback_restore_round_trip_in_the_sessions_profile(tmp_
     launch, profile, project = tmp_path / "launch", tmp_path / "profiles" / "work", tmp_path / "proj"
     for path in (launch, profile, project / ".git"):
         path.mkdir(parents=True)
+    # The hint text is asserted in English; pin the language of both profile homes.
+    for home in (launch, profile):
+        (home / "config.yaml").write_text("display:\n  language: en\n", encoding="utf-8")
     (project / "app.js").write_text("hello\n")
     mgr = CheckpointManager(enabled=True)
     start = time.time()

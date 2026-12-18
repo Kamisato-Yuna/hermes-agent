@@ -26,6 +26,8 @@ def _write_config(home: Path, enabled: bool | None) -> None:
 
     home.mkdir(parents=True, exist_ok=True)
     config = {} if enabled is None else {"kanban": {"auto_subscribe_on_create": enabled}}
+    # The reply copy is asserted in English; pin it rather than following the shipped default.
+    config["display"] = {"language": "en"}
     atomic_config_write(home / "config.yaml", config)
 
 

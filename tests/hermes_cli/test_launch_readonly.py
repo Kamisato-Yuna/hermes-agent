@@ -15,7 +15,8 @@ def test_resume_and_exit_read_without_writing(tmp_path, populated):
     home = tmp_path / "profile"
     home.mkdir()
     env = hermes_child_env(("PATH", "SYSTEMROOT", "LANG", "TZ"))
-    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), HERMES_HOME=str(home), PYTHONPATH=str(repo))
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), HERMES_HOME=str(home), PYTHONPATH=str(repo),
+               HERMES_LANGUAGE="en")  # the assertions below read the English copy
     code = '''
 from pathlib import Path
 from persistence_assembly import open_persistence, profile_scope
