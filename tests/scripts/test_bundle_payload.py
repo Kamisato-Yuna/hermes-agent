@@ -13,8 +13,34 @@ import pytest
 from scripts.bundles.payload import INERT_SNAPSHOT_DIRS, relativize_links, snapshot
 from scripts.build.inputs import project_entries
 from scripts.build.agent import plant_surfaces
-from scripts.build.launchers import posix_launcher
+from scripts.build.launchers import posix_launcher, write_launchers
 from scripts.bundles.desktop import release_version
+
+
+def _write_sys_path_launcher(root: Path) -> tuple[Path, Path, Path, Path]:
+    python = root / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    repo = root / "app"
+    repo.mkdir()
+    site = root / "venv/lib/python3.14/site-packages"
+    site.mkdir(parents=True)
+    (repo / "capture_path.py").write_text(
+        "import json, sys\n"
+        "def main():\n"
+        "    print(json.dumps(sys.path))\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    write_launchers(root, {"hermes": "capture_path:main"}, python="venv/bin/python",
+                    repo="app", site="venv/lib/python3.14/site-packages", target="linux-x64")
+    return root / "bin/hermes", python, repo, site
+
+
+def _run_sys_path_launcher(launcher: Path, cwd: Path, env: dict[str, str]) -> list[str]:
+    result = subprocess.run([str(launcher)], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout)
 
 
 def test_sealed_snapshot_keeps_the_whatsapp_bridge(tmp_path):
@@ -127,6 +153,59 @@ def test_both_launchers_keep_active_home_and_call_declared_function(tmp_path, ta
                             env={**os.environ, "HERMES_HOME": str(tmp_path / "custom/profiles/memory")}, capture_output=True, text=True, check=False)
     assert result.returncode == 7, result.stderr
     assert json.loads(result.stdout) == [str(tmp_path / "custom/profiles/memory"), ["two words", "$(nope)", ""]]
+
+
+@pytest.mark.platforms("posix")
+def test_payload_launcher_keeps_legacy_sys_path_without_extra_pythonpath(tmp_path):
+    root = tmp_path / "payload"
+    launcher, python, repo, site = _write_sys_path_launcher(root)
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PYTHONPATH", "PYTHONHOME", "HERMES_EXTRA_PYTHONPATH"}}
+
+    actual = _run_sys_path_launcher(launcher, tmp_path, env)
+
+    baseline_env = dict(env, PYTHONPATH=os.pathsep.join((str(repo), str(site))), HERMES_SITE=str(site))
+    baseline_code = (
+        "import json, os, site, sys; site.addsitedir(os.environ['HERMES_SITE']); "
+        "print(json.dumps(sys.path))"
+    )
+    baseline = subprocess.run([str(python), "-P", "-c", baseline_code], cwd=tmp_path, env=baseline_env,
+                              capture_output=True, text=True, check=False)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    assert actual == json.loads(baseline.stdout)
+
+
+@pytest.mark.platforms("posix")
+@pytest.mark.parametrize("extra_count", [1, 2])
+def test_payload_launcher_appends_extra_pythonpath_after_repo_and_site(tmp_path, extra_count):
+    root = tmp_path / "payload"
+    launcher, _python, repo, site = _write_sys_path_launcher(root)
+    extras = [tmp_path / f"extra-{index}" for index in range(extra_count)]
+    for extra in extras:
+        extra.mkdir()
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PYTHONPATH", "PYTHONHOME", "HERMES_EXTRA_PYTHONPATH"}}
+    env["HERMES_EXTRA_PYTHONPATH"] = os.pathsep.join(map(str, extras))
+
+    actual = _run_sys_path_launcher(launcher, tmp_path, env)
+
+    assert actual[:2 + extra_count] == [str(repo), str(site), *(str(path) for path in extras)]
+
+
+@pytest.mark.platforms("posix")
+def test_payload_launcher_drops_inherited_pythonpath(tmp_path):
+    root = tmp_path / "payload"
+    launcher, _python, _repo, _site = _write_sys_path_launcher(root)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "foreign_module.py").write_text("VALUE = True\n", encoding="utf-8")
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"PYTHONHOME", "HERMES_EXTRA_PYTHONPATH"}}
+    env["PYTHONPATH"] = str(foreign)
+
+    actual = _run_sys_path_launcher(launcher, tmp_path, env)
+
+    assert str(foreign) not in actual
 
 
 @pytest.mark.platforms("posix")

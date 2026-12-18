@@ -49,7 +49,7 @@ def test_launcher_dir_resolves_from_argv0(tmp_path):
 def test_payload_sys_paths_order_repo_first(tmp_path):
     ns = _load()
     here = str(tmp_path / "bin")
-    entries = ns["payload_sys_paths"](here)
+    entries = ns["payload_sys_paths"](here, environ={})
     # Repo first — its hermes_cli wins over anything stale in the venv
     # (the sealed payload has no working editable install). Same order the
     # old rust shim composed PYTHONPATH in.
@@ -64,7 +64,7 @@ def test_payload_sys_paths_accepts_forward_slash_rels_on_any_platform(tmp_path):
     payload manifest convention); splitting must not depend on os.sep."""
     ns = _load()
     here = str(tmp_path / "bin")
-    for entry in ns["payload_sys_paths"](here):
+    for entry in ns["payload_sys_paths"](here, environ={}):
         assert os.path.isabs(os.path.normpath(entry))
 
 
@@ -82,6 +82,29 @@ def test_configure_prepends_repo_then_site_packages(tmp_path):
         assert sys.path[:2] == entries
         assert sys.path[0] == os.path.join(here, "..", "repo")
         assert sys.path[1] == os.path.join(here, "..", "venv", "Lib", "site-packages")
+    finally:
+        sys.path[:] = original
+
+
+@pytest.mark.parametrize("extra_count", [1, 2])
+def test_configure_appends_extra_pythonpath_after_repo_and_site(tmp_path, extra_count):
+    ns = _load()
+    here = str(tmp_path / "bin")
+    extras = [tmp_path / f"extra-{index}" for index in range(extra_count)]
+    for extra in extras:
+        extra.mkdir()
+    environ = {"HERMES_EXTRA_PYTHONPATH": os.pathsep.join(map(str, extras))}
+    original = list(sys.path)
+    try:
+        entries = ns["configure"](here, environ=environ)
+        expected = [
+            os.path.join(here, "..", "repo"),
+            os.path.join(here, "..", "venv", "Lib", "site-packages"),
+            *(str(extra) for extra in extras),
+        ]
+        assert entries == expected
+        assert sys.path[:len(expected)] == expected
+        assert environ["HERMES_EXTRA_PYTHONPATH"] == os.pathsep.join(map(str, extras))
     finally:
         sys.path[:] = original
 
@@ -107,11 +130,14 @@ def test_configure_processes_site_pth_files(tmp_path):
         f.write(f"{added}\n")
     original = list(sys.path)
     try:
-        ns["configure"](here, environ={})
+        extra = tmp_path / "extra"
+        extra.mkdir()
+        ns["configure"](here, environ={"HERMES_EXTRA_PYTHONPATH": str(extra)})
         repo = os.path.join(here, "..", "repo")
-        # Repo first, site second, .pth-added dirs after both.
-        assert sys.path[:2] == [repo, site]
-        assert sys.path.index(str(added)) > 1
+        # Repo and site stay first; addsitedir() still processes the site
+        # .pth files after the explicit extra root.
+        assert sys.path[:3] == [repo, site, str(extra)]
+        assert sys.path.index(str(added)) > 2
     finally:
         sys.path[:] = original
 

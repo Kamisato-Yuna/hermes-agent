@@ -66,7 +66,7 @@ REPO={shell_path(repo)}
 SITE={shell_path(site)}
 [ -x "$PYTHON" ] || {{ printf '%s\\n' 'Bundled interpreter missing; reinstall Hermes.' >&2; exit 2; }}
 unset PYTHONPATH PYTHONHOME
-export PYTHONPATH="$REPO:$SITE"
+export PYTHONPATH="$REPO:$SITE${{HERMES_EXTRA_PYTHONPATH:+:$HERMES_EXTRA_PYTHONPATH}}"
 # PYTHONPATH cannot process .pth files (only site.addsitedir() can), and
 # the venv's .pth files are load-bearing (pywin32.pth -> win32\\lib ->
 # `import pywintypes` on Windows bundles; the win32 wrapper mirrors this
