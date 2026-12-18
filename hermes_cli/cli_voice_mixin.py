@@ -709,7 +709,7 @@ class CLIVoiceMixin:
             try:
                 from tools.transcription_mlx import stop_local_mlx_worker
                 stop_local_mlx_worker(mlx_worker)
-            except Exception:
+            except Exception:  # health: allow BLE001 -- best-effort worker teardown; exc_info keeps the traceback
                 logger.debug("MLX worker shutdown failed", exc_info=True)
         # Stop any active TTS playback (file player + streaming pipeline)
         try:
@@ -718,7 +718,7 @@ class CLIVoiceMixin:
                 self._voice_tts_stop.set()
             from speech.voice.mode import stop_playback
             stop_playback()
-        except Exception:
+        except Exception:  # health: allow BLE001 -- teardown must still disable voice; logger.exception keeps the traceback
             logger.exception("Voice playback shutdown failed")
         self._voice_tts_done.set()
         _cprint(f"\n{_DIM}{t('cli.voice.disabled')}{_RST}")

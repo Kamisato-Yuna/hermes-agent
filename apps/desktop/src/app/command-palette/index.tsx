@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type RefObject, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { useConnectionsCopy } from '@/app/capabilities/connectors/redesign/connections-copy'
@@ -708,6 +708,18 @@ function usePaletteInputs() {
   }
 }
 
+type SelectModifiers = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }
+
+/** cmdk's onSelect doesn't forward the triggering event — keep the last click/keydown
+ *  modifiers so session rows can honour ⌘-Enter / ⌘-click. */
+function useLastSelectMods(): [RefObject<SelectModifiers>, (event: SelectModifiers) => void] {
+  const ref = useRef<SelectModifiers>({ ctrlKey: false, metaKey: false, shiftKey: false })
+  const note = (event: SelectModifiers) => {
+    ref.current = { ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey }
+  }
+  return [ref, note]
+}
+
 function CommandPaletteBody({ onExited }: { onExited: () => void }) {
   useEnsurePaletteProjects()
   const { t, locale } = useI18n()
@@ -739,22 +751,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
 
   const updateVersionLabel = useUpdateRowLabel()
 
-  // cmdk's onSelect doesn't forward the triggering event — keep the last
-  // click/keydown modifiers so session rows can honour ⌘-Enter / ⌘-click.
-  const lastSelectMods = useRef<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }>({
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false
-  })
-
-  const noteSelectMods = (event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
-    lastSelectMods.current = {
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      shiftKey: event.shiftKey
-    }
-  }
-
+  const [lastSelectMods, noteSelectMods] = useLastSelectMods()
   const modHeld = useModHeld()
 
   // Server-backed sources for the type-to-search groups. This component only
