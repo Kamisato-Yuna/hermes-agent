@@ -10,6 +10,7 @@ import { StableNavigateProvider } from '@/app/stable-navigate'
 import { RootTooltipProvider } from '@/components/ui/tooltip'
 import type { SessionInfo } from '@/hermes'
 import { en } from '@/i18n/en'
+import { TOUCH_POINTER_QUERY } from '@/lib/touch-interaction'
 import { $botMeta, $lastRoster } from '@/plugins/hermes-bots/data'
 import { botsText } from '@/plugins/hermes-bots/i18n'
 import { rosterSectionRenderers } from '@/plugins/hermes-bots/roster-pane-sections'
@@ -241,6 +242,56 @@ it('HADESK-625: folds an agent card while a status filter is active', () => {
   fireEvent.click(screen.getByRole('button', { name: `${en.common.collapse}: default` }))
 
   expect(screen.queryByText('default chat')).toBeNull()
+})
+
+it('starting a search keeps the open card’s arrow (and its flip) instead of remounting it (#168313)', () => {
+  const studio = agent('studio', 'default', 'Studio')
+  const sessions = new Map([[agentKey(studio), [{ id: 'hit' } as SessionInfo]]])
+  const view = mount([studio], {}, () => {}, '', sessions)
+  const arrow = screen.getByRole('button', { name: `${en.common.collapse}: default` })
+  const flip = arrow.querySelector<HTMLElement>('.portal-caret-flip')!
+
+  expect(flip.style.transform).toBe('scaleY(-1)')
+  view.rerender(groupsTree([studio], {}, () => {}, 'deploy', sessions))
+
+  expect(screen.getByRole('button', { name: `${en.common.collapse}: default` })).toBe(arrow)
+  expect(arrow.hasAttribute('disabled')).toBe(true)
+  expect(flip.style.transform).toBe('scaleY(-1)')
+})
+
+it('a press on the search-held arrow’s slot does not start dragging the card (#168313)', () => {
+  const studio = agent('studio', 'default', 'Studio')
+  mount([studio], {}, () => {}, 'deploy', new Map([[agentKey(studio), [{ id: 'hit' } as SessionInfo]]]))
+  const hold = screen.getByRole('group', { name: `${en.common.collapse}: default` })
+  const dataTransfer = { effectAllowed: 'none', setData: vi.fn(), types: [] as string[] }
+
+  expect(hold.getAttribute('tabindex')).toBe('0')
+  expect(hold.getAttribute('aria-describedby')).toBeTruthy()
+  // As in Chromium: the press lands on the slot, dragstart fires on the draggable heading.
+  fireEvent.pointerDown(hold)
+  fireEvent.dragStart(hold.closest('[data-slot="agent-heading"]')!, { dataTransfer })
+
+  expect(dataTransfer.setData).not.toHaveBeenCalled()
+})
+
+it('a search-held agent arrow stays disabled but says why: a tip on its focusable wrapper and its description (#168313)', async () => {
+  const onToggle = vi.fn()
+  const studio = agent('studio', 'default', 'Studio')
+  mount([studio], {}, onToggle, 'deploy', new Map([[agentKey(studio), [{ id: 'hit' } as SessionInfo]]]))
+
+  const arrow = screen.getByRole('button', { name: `${en.common.collapse}: default` })
+  const reason = en.simplifiedAgents.clearSearchToCollapse
+
+  expect(arrow.hasAttribute('disabled')).toBe(true)
+  expect(arrow.ownerDocument.getElementById(arrow.getAttribute('aria-describedby') ?? '')?.textContent).toBe(reason)
+
+  const hold = arrow.parentElement!
+  expect(hold.tabIndex).toBe(0)
+  fireEvent.pointerMove(hold, { pointerType: 'mouse' })
+
+  expect((await screen.findByRole('tooltip')).textContent).toBe(reason)
+  fireEvent.click(arrow)
+  expect(onToggle).not.toHaveBeenCalled()
 })
 
 it('HADESK-625: a dragstarted press that never travels still folds the machine', () => {
@@ -480,6 +531,54 @@ it('replaces the main chat in Simple mode even when it already holds a chat', ()
 
   expect(onNewSessionSplit).not.toHaveBeenCalled()
   expect(profile.newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'alpha', profile: 'research' })
+})
+
+it('opens a new tab from touch menu "New chat" when main is occupied in Advanced mode and replaces main in Simple mode (#166495)', async () => {
+  const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (query: string) => ({
+      addEventListener: () => {},
+      matches: query === TOUCH_POINTER_QUERY,
+      media: query,
+      removeEventListener: () => {}
+    })
+  })
+
+  try {
+    $selectedStoredSessionId.set('open-chat')
+    mount([agent('alpha', 'research', 'Alpha')])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Agent actions: research · Alpha' }), {
+      button: 0,
+      ctrlKey: false
+    })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'New chat with this agent' }))
+
+    expect(onNewSessionSplit).toHaveBeenCalledExactlyOnceWith('center', {
+      profile: 'research',
+      route: { connectionId: 'alpha', profile: 'research' }
+    })
+    expect(profile.newSessionInAgent).not.toHaveBeenCalled()
+
+    cleanup()
+    onNewSessionSplit.mockReset()
+    previewInterfaceMode('simple')
+    mount([agent('alpha', 'research', 'Alpha')])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Agent actions: research · Alpha' }), {
+      button: 0,
+      ctrlKey: false
+    })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'New chat with this agent' }))
+
+    expect(onNewSessionSplit).not.toHaveBeenCalled()
+    expect(profile.newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'alpha', profile: 'research' })
+  } finally {
+    if (originalMatchMedia) {
+      Object.defineProperty(window, 'matchMedia', originalMatchMedia)
+    } else {
+      Reflect.deleteProperty(window, 'matchMedia')
+    }
+  }
 })
 
 it('still stacks an agent + on a ⌘/⌃-click in Simple mode', () => {
