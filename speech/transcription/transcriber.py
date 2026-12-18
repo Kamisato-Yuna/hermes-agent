@@ -517,15 +517,13 @@ def _transcribe_prepared_audio(
                 hints = _resolve_dispatch_hints(file_path, provider, stt_config, model, source)
                 return transcribe_oversized(
                     file_path, limit, lambda part: _route_stt_provider(part, provider, stt_config, *hints))
+        # The local extras ride only when set: the upstream route callers (live preview) know
+        # neither, and a dispatch double for that path takes no such keywords.
+        dispatch_extras = {name: value for name, value in
+                           (("cancel_event", cancel_event), ("mlx_worker", mlx_worker))
+                           if value is not None}
         return _dispatch_stt_provider(
-            file_path,
-            provider,
-            stt_config,
-            model,
-            source,
-            cancel_event=cancel_event,
-            mlx_worker=mlx_worker,
-        )
+            file_path, provider, stt_config, model, source, **dispatch_extras)
 
 
 def _limit_model_name(provider: str, stt_config: dict[str, Any], model: Optional[str]) -> Optional[str]:
