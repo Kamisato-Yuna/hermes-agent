@@ -258,13 +258,15 @@ class CLIVoiceMixin:
                     return
                 self._attached_images.clear()
                 self._voice_invalidate()
+                from hermes_cli.cli_loops_mixin import SubmittedPrompt
                 audio_profile = None
                 try:
                     from tools.voice_audio_profile import analyze_recording
                     audio_profile = analyze_recording(wav_path)
                 except Exception:
                     logger.exception("Voice audio profile hook failed; continuing with transcript")
-                self._pending_input.put(_VoiceInputMessage(transcript, audio_profile))
+                self._pending_input.put(
+                    _VoiceInputMessage(SubmittedPrompt(transcript), audio_profile))
                 submitted = True
             elif result.get("success"):
                 _cprint(f"{_DIM}{t('cli.voice.no_speech')}{_RST}")
@@ -524,13 +526,15 @@ class CLIVoiceMixin:
                             "Dropping playback-phase barge transcript as TTS echo: %r", transcript)
                         _cprint(f"\n{_DIM}{t('cli.voice.echo_ignored')}{_RST}")
                         return
+                from hermes_cli.cli_loops_mixin import SubmittedPrompt
                 audio_profile = None
                 try:
                     from tools.voice_audio_profile import analyze_recording
                     audio_profile = analyze_recording(wav_path)
                 except Exception:
                     logger.exception("Voice audio profile hook failed; continuing with transcript")
-                self._pending_input.put(_VoiceInputMessage(transcript, audio_profile))
+                self._pending_input.put(
+                    _VoiceInputMessage(SubmittedPrompt(transcript), audio_profile))
                 submitted = True
             elif not result.get("success"):
                 _cprint(f"\n{_DIM}{t('cli.voice.transcription_failed', error=result.get('error') or t('cli.shared.unknown_error'))}{_RST}")
